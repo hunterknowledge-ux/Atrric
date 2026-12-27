@@ -5,6 +5,8 @@ Tantivy  = lexical BM25 laju (Rust, disk-backed, skala juta doc).
 NetworkX = graph entity/hubungan (perisikan, multi-hop, attribution).
 IlmuLLM  = extract entity/relation + jana jawapan.
 
+Format data (.txt) ikut raw_data/NOTE.md:
+  [Post n] / OP: / R: / R:R: / pemisah ---
 TIADA vector, TIADA embedding, TIADA numpy.
 Contract awam kekal: answer_question(q, top_k) -> {"answer", "sources"}.
 """
@@ -45,39 +47,71 @@ def _first(rec, keys, default=""):
     return default
 
 
+def _parse_txt(path):
+    """Parse format raw_data/NOTE.md: [Post n], OP:, R:, R:R:, pemisah ---."""
+    chunks = []
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except Exception:
+        return chunks
+    posts = re.split(r"^---\s*$", raw, flags=re.M)
+    for i, post in enumerate(posts, 1):
+        src = f"{path.parent.name}/{path.stem}#post{i}"
+        title = ""
+        for line in post.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            m = re.match(r"^(?:R:)+\s*(.*)$", s)
+            if m:
+                text = m.group(1).strip()
+                if text:
+                    chunks.append(Chunk(text=text, title=title, source=src))
+                continue
+            if s.startswith("OP:"):
+                text = s[3:].strip()
+                title = text[:60]
+                if text:
+                    chunks.append(Chunk(text=text, title=title, source=src))
+    return chunks
+
+
 def _load_records():
-    """Baca raw_data/ (threads/youtube) secara tolerant terhadap schema."""
+    """Baca raw_data/ (.txt ikut NOTE.md + .json tolerant)."""
     docs = []
     folders = [ROOT / "raw_data", ROOT / "threads", ROOT / "youtube"]
     for folder in folders:
         if not folder.exists():
             continue
-        for path in sorted(folder.rglob("*.json")):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if isinstance(data, dict):
-                for key in ("comments", "posts", "items", "data", "messages"):
-                    if isinstance(data.get(key), list):
-                        data = data[key]
-                        break
-                else:
-                    data = [data]
-            if not isinstance(data, list):
-                continue
-            for rec in data:
-                if not isinstance(rec, dict):
+        for path in sorted(folder.rglob("*")):
+            if path.suffix.lower() == ".txt":
+                docs.extend(_parse_txt(path))
+            elif path.suffix.lower() == ".json":
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except Exception:
                     continue
-                text = _first(rec, TEXT_KEYS)
-                if not text:
+                if isinstance(data, dict):
+                    for key in ("comments", "posts", "items", "data", "messages"):
+                        if isinstance(data.get(key), list):
+                            data = data[key]
+                            break
+                    else:
+                        data = [data]
+                if not isinstance(data, list):
                     continue
-                docs.append(Chunk(
-                    text=text,
-                    title=_first(rec, TITLE_KEYS),
-                    source=_first(rec, SRC_KEYS, path.name),
-                    ts=_first(rec, TS_KEYS),
-                ))
+                for rec in data:
+                    if not isinstance(rec, dict):
+                        continue
+                    text = _first(rec, TEXT_KEYS)
+                    if not text:
+                        continue
+                    docs.append(Chunk(
+                        text=text,
+                        title=_first(rec, TITLE_KEYS),
+                        source=_first(rec, SRC_KEYS, path.name),
+                        ts=_first(rec, TS_KEYS),
+                    ))
     return docs
 
 
@@ -138,11 +172,11 @@ def ingest(limit=0, graph=True):
     if limit:
         docs = docs[:limit]
     if not docs:
-        raise RuntimeError("Tiada data di raw_data/ — letak JSON komen dulu.")
+        raise RuntimeError("Tiada data di raw_data/ — letak .txt/.json dulu.")
 
     index = _open_index()
     writer = index.writer()
-    for i, c in enumerate(docs):
+    for c in docs:
         writer.add_document(tantivy.Document(
             text=c.text, title=c.title, source=c.source, ts=c.ts,
         ))
@@ -152,7 +186,7 @@ def ingest(limit=0, graph=True):
         json.dumps([c.__dict__ for c in docs], ensure_ascii=False),
         encoding="utf-8",
     )
-    print(f"[ingest] {len(docs)} dokumen masuk index Tantivy.")
+    print(f"[ingest] {len(docs)} komen masuk index Tantivy.")
 
     g = _load_graph()
     if graph:
@@ -163,7 +197,7 @@ def ingest(limit=0, graph=True):
             print(f"[ingest] Graph skip (LLM tak sẵn: {e})")
             return len(docs)
         batch = 10
-        cap = min(len(docs), 100)  # kawal kos MVP
+        cap = min(len(docs), 100)
         for start in range(0, cap, batch):
             chunk_docs = docs[start:start + batch]
             blob = "\n".join(f"[{start + j}] {c.text[:300]}" for j, c in enumerate(chunk_docs))
@@ -223,8 +257,7 @@ class RAG:
 
     def _graph_seeds(self, q):
         ql = q.lower()
-        seeds = [n for n in self._graph.nodes if n.lower() in ql][:5]
-        return seeds
+        return [n for n in self._graph.nodes if n.lower() in ql][:5]
 
     def retrieve(self, question: str, limit: int | None = None):
         """Lexical BM25 + graph expansion. Return list of Chunk."""
@@ -247,7 +280,7 @@ class RAG:
         lines = []
         for seed in self._graph_seeds(question):
             for nbr in list(self._graph.successors(seed))[:6]:
-                for _, _, data in self._graph.edges(seed, data=True):
+                for _, _, data in self._graph.edges(seed, nbr, data=True):
                     lines.append(f"{seed} —{data.get('relation', 'related_to')}→ {nbr}")
             for nbr in list(self._graph.predecessors(seed))[:6]:
                 lines.append(f"{nbr} —related_to→ {seed}")
@@ -269,7 +302,6 @@ _RAG_INSTANCE = None
 
 
 def _get_rag():
-    """Lazy singleton."""
     global _RAG_INSTANCE
     if _RAG_INSTANCE is None:
         from core.ilmu_llm import IlmuLLM
@@ -288,7 +320,7 @@ def answer_question(q: str, top_k: int = 2) -> dict:
         context_text = ""
         sources = []
         for c in chunks:
-            context_text += f"- {c.text}\n"
+            context_text += f"- [{c.source}] {c.text}\n"
             src = c.title or c.source
             if src and src not in sources:
                 sources.append(src)
