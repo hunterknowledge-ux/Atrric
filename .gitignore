@@ -338,3 +338,8 @@ manifest.json
 # Python Cache
 __pycache__/
 *.pyc
+
+# ATRRIC vectorless engine runtime (regenerable via `atrric ingest`)
+tantivy_index/
+graph.json
+corpus.json
