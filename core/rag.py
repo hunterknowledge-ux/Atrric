@@ -257,9 +257,14 @@ class RAG:
         lines = []
         ql = question.lower()
         for seed in [n for n in self._graph.nodes if n.lower() in ql][:GRAPH_SEEDS]:
+            # Successors
             for nbr in list(self._graph.successors(seed))[:GRAPH_SUCC_LIMIT]:
-                for _, _, data in self._graph.edges(seed, nbr, data=True):
-                    lines.append(f"{seed} —{data.get('relation','related_to')}→ {nbr}")
+                edge_data = self._graph.get_edge_data(seed, nbr)
+                if edge_data:
+                    for key, info in edge_data.items():
+                        rel = info.get('relation', 'related_to')
+                        lines.append(f"{seed} —{rel}→ {nbr}")
+            # Predecessors
             for nbr in list(self._graph.predecessors(seed))[:GRAPH_SEEDS]:
                 lines.append(f"{nbr} —related_to→ {seed}")
         return "\n".join(lines[:GRAPH_LINES])
