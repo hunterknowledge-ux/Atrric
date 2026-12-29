@@ -14,6 +14,23 @@ import litellm
 import networkx as nx
 import tantivy
 
+# ─────────────────────────────────────────────────────────
+# CONFIGURATION — semua parameter teknikal satu tempat.
+# Override via env vars kalau perlu. Default = sensible untuk MVP.
+# ─────────────────────────────────────────────────────────
+BATCH_SIZE         = int(os.getenv("ATRRIC_BATCH_SIZE", "10"))
+INGEST_CAP         = int(os.getenv("ATRRIC_INGEST_CAP", "100"))
+MAX_TOKENS_INGEST  = int(os.getenv("ATRRIC_MAX_TOKENS_INGEST", "1200"))
+MAX_TOKENS_ANSWER  = int(os.getenv("ATRRIC_MAX_TOKENS_ANSWER", "2048"))
+TEMPERATURE        = float(os.getenv("ATRRIC_TEMPERATURE", "0.0"))
+RETRIEVAL_TOP_K    = int(os.getenv("ATRRIC_TOP_K", "4"))
+GRAPH_SEEDS        = int(os.getenv("ATRRIC_GRAPH_SEEDS", "5"))
+GRAPH_NEIGHBORS    = int(os.getenv("ATRRIC_GRAPH_NEIGHBORS", "8"))
+GRAPH_SUCC_LIMIT   = int(os.getenv("ATRRIC_GRAPH_SUCC", "6"))
+GRAPH_LINES        = int(os.getenv("ATRRIC_GRAPH_LINES", "12"))
+SNIPPET_LEN        = int(os.getenv("ATRRIC_SNIPPET", "300"))
+# ─────────────────────────────────────────────────────────
+
 ROOT = Path(__file__).resolve().parent.parent
 INDEX_DIR = ROOT / "tantivy_index"
 GRAPH_FILE = ROOT / "graph.json"
@@ -149,11 +166,15 @@ def ingest(limit=0, graph=True):
 
     g = _load_graph()
     if graph:
-        model = os.getenv("ATRRIC_MODEL", "openai/gpt-4o-mini")
-        batch, cap = 10, min(len(docs), 100)
-        for start in range(0, cap, batch):
-            chunk_docs = docs[start:start + batch]
-            blob = "\n".join(f"[{start+j}] {c.text[:300]}" for j, c in enumerate(chunk_docs))
+        model = os.getenv("ATRRIC_MODEL")
+        if not model:
+            raise ValueError("ATRRIC_MODEL tidak ditetapkan. Sila set dalam .env")
+        cap = min(len(docs), INGEST_CAP)
+        for start in range(0, cap, BATCH_SIZE):
+            chunk_docs = docs[start:start + BATCH_SIZE]
+            blob = "\n".join(
+                f"[{start+j}] {c.text[:SNIPPET_LEN]}" for j, c in enumerate(chunk_docs)
+            )
             prompt = (
                 "Extract entities and relations from these Malaysian social comments. "
                 'Return ONLY JSON: {"entities":[{"name","type"}],'
@@ -164,7 +185,8 @@ def ingest(limit=0, graph=True):
                 resp = litellm.completion(
                     model=model,
                     messages=[{"role": "user", "content": prompt}],
-                    max_tokens=1200, temperature=0.0,
+                    max_tokens=MAX_TOKENS_INGEST,
+                    temperature=TEMPERATURE,
                 )
                 out = json.loads(re.search(r"\{.*\}", resp.choices[0].message.content, re.S).group(0))
             except Exception as e:
@@ -189,7 +211,9 @@ class RAG:
         self._index = _open_index()
         self._index.reload()
         self._graph = _load_graph()
-        self._model = os.getenv("ATRRIC_MODEL", "openai/gpt-4o-mini")
+        self._model = os.getenv("ATRRIC_MODEL")
+        if not self._model:
+            raise ValueError("ATRRIC_MODEL tidak ditetapkan. Sila set dalam .env")
 
     def _search(self, q, limit):
         searcher = self._index.searcher()
@@ -204,13 +228,14 @@ class RAG:
         ]
 
     def retrieve(self, question, limit=None):
-        k = limit or 4
+        k = limit or RETRIEVAL_TOP_K
         chunks = self._search(question, k)
         seen = {c.text for c in chunks}
         ql = question.lower()
-        seeds = [n for n in self._graph.nodes if n.lower() in ql][:5]
+        seeds = [n for n in self._graph.nodes if n.lower() in ql][:GRAPH_SEEDS]
         for seed in seeds:
-            nbrs = list(set(self._graph.successors(seed)) | set(self._graph.predecessors(seed)))[:8]
+            nbrs = list(set(self._graph.successors(seed)) |
+                        set(self._graph.predecessors(seed)))[:GRAPH_NEIGHBORS]
             if not nbrs:
                 continue
             q2 = " OR ".join(f'"{n}"' for n in nbrs)
@@ -223,13 +248,13 @@ class RAG:
     def graph_context(self, question):
         lines = []
         ql = question.lower()
-        for seed in [n for n in self._graph.nodes if n.lower() in ql][:5]:
-            for nbr in list(self._graph.successors(seed))[:6]:
+        for seed in [n for n in self._graph.nodes if n.lower() in ql][:GRAPH_SEEDS]:
+            for nbr in list(self._graph.successors(seed))[:GRAPH_SUCC_LIMIT]:
                 for _, _, data in self._graph.edges(seed, nbr, data=True):
                     lines.append(f"{seed} —{data.get('relation','related_to')}→ {nbr}")
-            for nbr in list(self._graph.predecessors(seed))[:6]:
+            for nbr in list(self._graph.predecessors(seed))[:GRAPH_SEEDS]:
                 lines.append(f"{nbr} —related_to→ {seed}")
-        return "\n".join(lines[:12])
+        return "\n".join(lines[:GRAPH_LINES])
 
 
 _RAG = None
@@ -241,7 +266,7 @@ def _get_rag():
     return _RAG
 
 
-def answer_question(q: str, top_k: int = 2) -> dict:
+def answer_question(q: str, top_k: int = None) -> dict:
     if not q or not q.strip():
         raise ValueError("Query kosong")
 
@@ -261,6 +286,7 @@ ARAHAN: Tulis analisa 2 perenggan biasa. JANGAN guna nombor/bullet. Padat, ringk
     resp = litellm.completion(
         model=rag._model,
         messages=[{"role": "user", "content": prompt}],
-        max_tokens=2048,
+        max_tokens=MAX_TOKENS_ANSWER,
+        temperature=TEMPERATURE,
     )
     return {"answer": resp.choices[0].message.content, "sources": sources}
