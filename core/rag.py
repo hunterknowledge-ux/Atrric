@@ -1,21 +1,16 @@
 """
-core/rag.py — Enjin perisikan ATRRIC (v4: vectorless).
-
-Tantivy  = lexical BM25 laju (Rust, disk-backed, skala juta doc).
-NetworkX = graph entity/hubungan (perisikan, multi-hop, attribution).
-IlmuLLM  = extract entity/relation + jana jawapan.
-
-Format data (.txt) ikut raw_data/NOTE.md:
-  [Post n] / OP: / R: / R:R: / pemisah ---
-TIADA vector, TIADA embedding, TIADA numpy.
-Contract awam kekal: answer_question(q, top_k) -> {"answer", "sources"}.
+core/rag.py — ATRRIC vectorless intelligence engine.
+Tantivy (BM25 lexical) + NetworkX (graph) + LiteLLM (multi-provider).
+Contract: answer_question(q, top_k) -> {"answer", "sources"}
 """
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import litellm
 import networkx as nx
 import tantivy
 
@@ -24,31 +19,17 @@ INDEX_DIR = ROOT / "tantivy_index"
 GRAPH_FILE = ROOT / "graph.json"
 CORPUS_FILE = ROOT / "corpus.json"
 
-TEXT_KEYS = ["text", "content", "comment", "body", "message", "full_text"]
-TITLE_KEYS = ["title", "video_title", "post_title"]
-SRC_KEYS = ["source", "url", "video_id", "id"]
-TS_KEYS = ["ts", "timestamp", "created_at", "date"]
-
 
 @dataclass
 class Chunk:
     text: str
     title: str = ""
     source: str = ""
-    ts: str = ""
     score: float = 0.0
 
 
-def _first(rec, keys, default=""):
-    for k in keys:
-        v = rec.get(k)
-        if isinstance(v, str) and v.strip():
-            return v.strip()
-    return default
-
-
 def _parse_txt(path):
-    """Parse format raw_data/NOTE.md: [Post n], OP:, R:, R:R:, pemisah ---."""
+    """Parse raw_data format: [Post n], OP:, R:, R:R:, separator ---"""
     chunks = []
     try:
         raw = path.read_text(encoding="utf-8")
@@ -77,10 +58,8 @@ def _parse_txt(path):
 
 
 def _load_records():
-    """Baca raw_data/ (.txt ikut NOTE.md + .json tolerant)."""
     docs = []
-    folders = [ROOT / "raw_data", ROOT / "threads", ROOT / "youtube"]
-    for folder in folders:
+    for folder in [ROOT / "raw_data", ROOT / "threads", ROOT / "youtube"]:
         if not folder.exists():
             continue
         for path in sorted(folder.rglob("*")):
@@ -92,7 +71,7 @@ def _load_records():
                 except Exception:
                     continue
                 if isinstance(data, dict):
-                    for key in ("comments", "posts", "items", "data", "messages"):
+                    for key in ("comments", "posts", "items", "data"):
                         if isinstance(data.get(key), list):
                             data = data[key]
                             break
@@ -103,15 +82,13 @@ def _load_records():
                 for rec in data:
                     if not isinstance(rec, dict):
                         continue
-                    text = _first(rec, TEXT_KEYS)
-                    if not text:
-                        continue
-                    docs.append(Chunk(
-                        text=text,
-                        title=_first(rec, TITLE_KEYS),
-                        source=_first(rec, SRC_KEYS, path.name),
-                        ts=_first(rec, TS_KEYS),
-                    ))
+                    text = rec.get("text") or rec.get("content") or ""
+                    if text:
+                        docs.append(Chunk(
+                            text=text,
+                            title=rec.get("title", ""),
+                            source=rec.get("source", path.name),
+                        ))
     return docs
 
 
@@ -120,7 +97,6 @@ def _schema():
     b.add_text_field("text", stored=True)
     b.add_text_field("title", stored=True)
     b.add_text_field("source", stored=True)
-    b.add_text_field("ts", stored=True)
     return b.build()
 
 
@@ -130,8 +106,7 @@ def _open_index():
 
 
 def _doc_first(doc, name):
-    d = doc.to_dict()
-    vals = d.get(name) or [""]
+    vals = doc.to_dict().get(name) or [""]
     return vals[0]
 
 
@@ -154,53 +129,31 @@ def _save_graph(g):
     )
 
 
-def _extract_json(blob):
-    blob = blob.strip()
-    blob = re.sub(r"^```[a-z]*\s*|\s*```$", "", blob)
-    m = re.search(r"\{.*\}", blob, re.S)
-    if not m:
-        return {}
-    try:
-        return json.loads(m.group(0))
-    except Exception:
-        return {}
-
-
 def ingest(limit=0, graph=True):
-    """Bina index lexical (+ graph optional). Jalan offline jika --no-graph."""
     docs = _load_records()
     if limit:
         docs = docs[:limit]
     if not docs:
-        raise RuntimeError("Tiada data di raw_data/ — letak .txt/.json dulu.")
+        raise RuntimeError("Tiada data di raw_data/")
 
     index = _open_index()
     writer = index.writer()
     for c in docs:
-        writer.add_document(tantivy.Document(
-            text=c.text, title=c.title, source=c.source, ts=c.ts,
-        ))
+        writer.add_document(tantivy.Document(text=c.text, title=c.title, source=c.source))
     writer.commit()
     index.reload()
     CORPUS_FILE.write_text(
-        json.dumps([c.__dict__ for c in docs], ensure_ascii=False),
-        encoding="utf-8",
+        json.dumps([c.__dict__ for c in docs], ensure_ascii=False), encoding="utf-8"
     )
     print(f"[ingest] {len(docs)} komen masuk index Tantivy.")
 
     g = _load_graph()
     if graph:
-        try:
-            from core.ilmu_llm import IlmuLLM
-            llm = IlmuLLM()
-        except Exception as e:
-            print(f"[ingest] Graph skip (LLM tak sẵn: {e})")
-            return len(docs)
-        batch = 10
-        cap = min(len(docs), 100)
+        model = os.getenv("ATRRIC_MODEL", "openai/gpt-4o-mini")
+        batch, cap = 10, min(len(docs), 100)
         for start in range(0, cap, batch):
             chunk_docs = docs[start:start + batch]
-            blob = "\n".join(f"[{start + j}] {c.text[:300]}" for j, c in enumerate(chunk_docs))
+            blob = "\n".join(f"[{start+j}] {c.text[:300]}" for j, c in enumerate(chunk_docs))
             prompt = (
                 "Extract entities and relations from these Malaysian social comments. "
                 'Return ONLY JSON: {"entities":[{"name","type"}],'
@@ -208,7 +161,12 @@ def ingest(limit=0, graph=True):
                 + blob
             )
             try:
-                out = _extract_json(llm.generate(prompt, max_tokens=1200, temperature=0.0))
+                resp = litellm.completion(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=1200, temperature=0.0,
+                )
+                out = json.loads(re.search(r"\{.*\}", resp.choices[0].message.content, re.S).group(0))
             except Exception as e:
                 print(f"[ingest] batch {start} fail: {e}")
                 continue
@@ -219,8 +177,7 @@ def ingest(limit=0, graph=True):
             for rel in out.get("relations", []):
                 a, b = str(rel.get("from", "")).strip(), str(rel.get("to", "")).strip()
                 if a and b:
-                    g.add_edge(a, b, relation=rel.get("rel", "related_to"),
-                               source=chunk_docs[0].source)
+                    g.add_edge(a, b, relation=rel.get("rel", "related_to"), source=chunk_docs[0].source)
             print(f"[ingest] graph batch {start} OK")
         _save_graph(g)
     print(f"[ingest] graph: {g.number_of_nodes()} node, {g.number_of_edges()} edge.")
@@ -228,119 +185,82 @@ def ingest(limit=0, graph=True):
 
 
 class RAG:
-    """High-level RAG interface untuk ATRRIC (vectorless)."""
-
-    def __init__(self, graph=None, llm=None):
+    def __init__(self):
         self._index = _open_index()
         self._index.reload()
-        self._graph = graph if graph is not None else _load_graph()
-        if llm is None:
-            from core.ilmu_llm import IlmuLLM
-            llm = IlmuLLM()
-        self._llm = llm
+        self._graph = _load_graph()
+        self._model = os.getenv("ATRRIC_MODEL", "openai/gpt-4o-mini")
 
     def _search(self, q, limit):
         searcher = self._index.searcher()
         query = self._index.parse_query(q, ["text", "title"])
         hits = searcher.search(query, limit).hits
-        out = []
-        for score, addr in hits:
-            doc = searcher.doc(addr)
-            out.append(Chunk(
-                text=_doc_first(doc, "text"),
-                title=_doc_first(doc, "title"),
-                source=_doc_first(doc, "source"),
-                ts=_doc_first(doc, "ts"),
-                score=float(score),
-            ))
-        return out
+        return [
+            Chunk(text=_doc_first(searcher.doc(addr), "text"),
+                  title=_doc_first(searcher.doc(addr), "title"),
+                  source=_doc_first(searcher.doc(addr), "source"),
+                  score=float(score))
+            for score, addr in hits
+        ]
 
-    def _graph_seeds(self, q):
-        ql = q.lower()
-        return [n for n in self._graph.nodes if n.lower() in ql][:5]
-
-    def retrieve(self, question: str, limit: int | None = None):
-        """Lexical BM25 + graph expansion. Return list of Chunk."""
+    def retrieve(self, question, limit=None):
         k = limit or 4
         chunks = self._search(question, k)
         seen = {c.text for c in chunks}
-        for seed in self._graph_seeds(question):
-            nbrs = list(set(self._graph.successors(seed)) |
-                        set(self._graph.predecessors(seed)))[:8]
+        ql = question.lower()
+        seeds = [n for n in self._graph.nodes if n.lower() in ql][:5]
+        for seed in seeds:
+            nbrs = list(set(self._graph.successors(seed)) | set(self._graph.predecessors(seed)))[:8]
             if not nbrs:
                 continue
-            q2 = " OR ".join('"' + n.replace('"', '') + '"' for n in nbrs)
+            q2 = " OR ".join(f'"{n}"' for n in nbrs)
             for c in self._search(q2, k):
                 if c.text not in seen:
                     seen.add(c.text)
                     chunks.append(c)
-        return chunks[: k * 2]
+        return chunks[:k * 2]
 
-    def graph_context(self, question: str) -> str:
+    def graph_context(self, question):
         lines = []
-        for seed in self._graph_seeds(question):
+        ql = question.lower()
+        for seed in [n for n in self._graph.nodes if n.lower() in ql][:5]:
             for nbr in list(self._graph.successors(seed))[:6]:
                 for _, _, data in self._graph.edges(seed, nbr, data=True):
-                    lines.append(f"{seed} —{data.get('relation', 'related_to')}→ {nbr}")
+                    lines.append(f"{seed} —{data.get('relation','related_to')}→ {nbr}")
             for nbr in list(self._graph.predecessors(seed))[:6]:
                 lines.append(f"{nbr} —related_to→ {seed}")
         return "\n".join(lines[:12])
 
-    def search(self, question: str, synthesize: bool = True):
-        from types import SimpleNamespace
-        chunks = self.retrieve(question)
-        if not synthesize:
-            return SimpleNamespace(chunks=chunks)
-        res = answer_question(question)
-        return SimpleNamespace(answer=res["answer"], sources=res["sources"], chunks=chunks)
 
-    def close(self):
-        pass
-
-
-_RAG_INSTANCE = None
-
+_RAG = None
 
 def _get_rag():
-    global _RAG_INSTANCE
-    if _RAG_INSTANCE is None:
-        from core.ilmu_llm import IlmuLLM
-        _RAG_INSTANCE = RAG(llm=IlmuLLM())
-    return _RAG_INSTANCE
+    global _RAG
+    if _RAG is None:
+        _RAG = RAG()
+    return _RAG
 
 
 def answer_question(q: str, top_k: int = 2) -> dict:
-    """Entry point awam. Contract kekal: {"answer", "sources"}."""
     if not q or not q.strip():
         raise ValueError("Query kosong")
 
     rag = _get_rag()
-    try:
-        chunks = rag.retrieve(q, limit=top_k)
-        context_text = ""
-        sources = []
-        for c in chunks:
-            context_text += f"- [{c.source}] {c.text}\n"
-            src = c.title or c.source
-            if src and src not in sources:
-                sources.append(src)
+    chunks = rag.retrieve(q, limit=top_k)
+    context = "".join(f"- [{c.source}] {c.text}\n" for c in chunks)
+    sources = list(dict.fromkeys(c.title or c.source for c in chunks if c.title or c.source))
+    graph_text = rag.graph_context(q)
+    graph_block = f"\nHUBUNGAN ENTITI:\n{graph_text}\n" if graph_text else ""
 
-        graph_text = rag.graph_context(q)
-        graph_block = f"\nHUBUNGAN ENTITI (graph):\n{graph_text}\n" if graph_text else ""
+    prompt = f"""DATA RAG:
+{context}
+{graph_block}TUGASAN: {q}
 
-        final_prompt = f"""
-DATA RAG (Gunakan ini sebagai bukti):
-{context_text}
-{graph_block}
-TUGASAN:
-{q}
+ARAHAN: Tulis analisa 2 perenggan biasa. JANGAN guna nombor/bullet. Padat, ringkas, tamat noktah."""
 
-ARAHAN KETAT:
-1. Tulis analisa dalam bentuk 2 perenggan biasa (bukan senarai nombor).
-2. JANGAN guna angka 1, 2, 3 atau bullet point.
-3. Tulis padat dan ringkas. Pastikan ayat terakhir tamat dengan noktah.
-"""
-        answer = rag._llm.generate(final_prompt, max_tokens=2048)
-        return {"answer": answer, "sources": sources}
-    except Exception as e:
-        raise RuntimeError(f"RAG pipeline failed: {e}") from e
+    resp = litellm.completion(
+        model=rag._model,
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=2048,
+    )
+    return {"answer": resp.choices[0].message.content, "sources": sources}
