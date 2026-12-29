@@ -325,10 +325,6 @@ raw_data/spatial/*.db
 *.sqlite
 *.sqlite3
 
-# Data Mentah (Hak Cipta & Saiz Besar)
-raw_data/**/*.csv
-raw_data/**/*.json
-raw_data/**/*.txt
 
 # Vector Store
 pocket_vectordb/
