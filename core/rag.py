@@ -29,6 +29,7 @@ GRAPH_NEIGHBORS    = int(os.getenv("ATRRIC_GRAPH_NEIGHBORS", "8"))
 GRAPH_SUCC_LIMIT   = int(os.getenv("ATRRIC_GRAPH_SUCC", "6"))
 GRAPH_LINES        = int(os.getenv("ATRRIC_GRAPH_LINES", "12"))
 SNIPPET_LEN        = int(os.getenv("ATRRIC_SNIPPET", "300"))
+API_BASE           = os.getenv("ATRRIC_API_BASE") 
 # ─────────────────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent.parent
