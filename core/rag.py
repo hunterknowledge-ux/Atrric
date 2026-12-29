@@ -29,7 +29,7 @@ GRAPH_NEIGHBORS    = int(os.getenv("ATRRIC_GRAPH_NEIGHBORS", "8"))
 GRAPH_SUCC_LIMIT   = int(os.getenv("ATRRIC_GRAPH_SUCC", "6"))
 GRAPH_LINES        = int(os.getenv("ATRRIC_GRAPH_LINES", "12"))
 SNIPPET_LEN        = int(os.getenv("ATRRIC_SNIPPET", "300"))
-API_BASE           = os.getenv("ATRRIC_API_BASE") 
+API_BASE           = os.getenv("ATRRIC_API_BASE")
 # ─────────────────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -188,6 +188,7 @@ def ingest(limit=0, graph=True):
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=MAX_TOKENS_INGEST,
                     temperature=TEMPERATURE,
+                    api_base=API_BASE,
                 )
                 out = json.loads(re.search(r"\{.*\}", resp.choices[0].message.content, re.S).group(0))
             except Exception as e:
@@ -289,5 +290,6 @@ ARAHAN: Tulis analisa 2 perenggan biasa. JANGAN guna nombor/bullet. Padat, ringk
         messages=[{"role": "user", "content": prompt}],
         max_tokens=MAX_TOKENS_ANSWER,
         temperature=TEMPERATURE,
+        api_base=API_BASE,
     )
     return {"answer": resp.choices[0].message.content, "sources": sources}
