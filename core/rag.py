@@ -1,6 +1,6 @@
 """
 core/rag.py — ATRRIC vectorless intelligence engine.
-Tantivy (BM25 lexical) + NetworkX (graph) + LiteLLM (multi-provider).
+Tantivy (BM25 lexical) + NetworkX (graph) + OpenAI SDK (multi-provider).
 Contract: answer_question(q, top_k) -> {"answer", "sources"}
 """
 
@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import litellm
+from openai import OpenAI
 import networkx as nx
 import tantivy
 
@@ -30,6 +30,8 @@ GRAPH_SUCC_LIMIT   = int(os.getenv("ATRRIC_GRAPH_SUCC", "6"))
 GRAPH_LINES        = int(os.getenv("ATRRIC_GRAPH_LINES", "12"))
 SNIPPET_LEN        = int(os.getenv("ATRRIC_SNIPPET", "300"))
 API_BASE           = os.getenv("ATRRIC_API_BASE")
+API_KEY            = os.getenv("ILMU_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("GROQ_API_KEY")
+MODEL              = os.getenv("ATRRIC_MODEL")
 # ─────────────────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,6 +149,23 @@ def _save_graph(g):
     )
 
 
+def _get_client():
+    """Create OpenAI-compatible client based on env config."""
+    if not MODEL:
+        raise ValueError("ATRRIC_MODEL tidak ditetapkan. Sila set dalam .env")
+    if not API_KEY:
+        raise ValueError("Tiada API key ditemui. Set ILMU_API_KEY atau OPENAI_API_KEY dalam .env")
+    
+    kwargs = {
+        "api_key": API_KEY,
+        "model": MODEL,
+    }
+    if API_BASE:
+        kwargs["base_url"] = API_BASE
+    
+    return OpenAI(**kwargs)
+
+
 def ingest(limit=0, graph=True):
     docs = _load_records()
     if limit:
@@ -167,9 +186,7 @@ def ingest(limit=0, graph=True):
 
     g = _load_graph()
     if graph:
-        model = os.getenv("ATRRIC_MODEL")
-        if not model:
-            raise ValueError("ATRRIC_MODEL tidak ditetapkan. Sila set dalam .env")
+        client = _get_client()
         cap = min(len(docs), INGEST_CAP)
         for start in range(0, cap, BATCH_SIZE):
             chunk_docs = docs[start:start + BATCH_SIZE]
@@ -183,12 +200,10 @@ def ingest(limit=0, graph=True):
                 + blob
             )
             try:
-                resp = litellm.completion(
-                    model=model,
+                resp = client.chat.completions.create(
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=MAX_TOKENS_INGEST,
                     temperature=TEMPERATURE,
-                    api_base=API_BASE,
                 )
                 out = json.loads(re.search(r"\{.*\}", resp.choices[0].message.content, re.S).group(0))
             except Exception as e:
@@ -213,9 +228,7 @@ class RAG:
         self._index = _open_index()
         self._index.reload()
         self._graph = _load_graph()
-        self._model = os.getenv("ATRRIC_MODEL")
-        if not self._model:
-            raise ValueError("ATRRIC_MODEL tidak ditetapkan. Sila set dalam .env")
+        self._client = _get_client()
 
     def _search(self, q, limit):
         searcher = self._index.searcher()
@@ -285,11 +298,9 @@ def answer_question(q: str, top_k: int = None) -> dict:
 
 ARAHAN: Tulis analisa 2 perenggan biasa. JANGAN guna nombor/bullet. Padat, ringkas, tamat noktah."""
 
-    resp = litellm.completion(
-        model=rag._model,
+    resp = rag._client.chat.completions.create(
         messages=[{"role": "user", "content": prompt}],
         max_tokens=MAX_TOKENS_ANSWER,
         temperature=TEMPERATURE,
-        api_base=API_BASE,
     )
     return {"answer": resp.choices[0].message.content, "sources": sources}
