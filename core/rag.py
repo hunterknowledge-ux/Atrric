@@ -15,8 +15,7 @@ import networkx as nx
 import tantivy
 
 # ─────────────────────────────────────────────────────────
-# CONFIGURATION — semua parameter teknikal satu tempat.
-# Override via env vars kalau perlu. Default = sensible untuk MVP.
+# CONFIGURATION
 # ─────────────────────────────────────────────────────────
 BATCH_SIZE         = int(os.getenv("ATRRIC_BATCH_SIZE", "10"))
 INGEST_CAP         = int(os.getenv("ATRRIC_INGEST_CAP", "100"))
@@ -49,7 +48,6 @@ class Chunk:
 
 
 def _parse_txt(path):
-    """Parse raw_data format: [Post n], OP:, R:, R:R:, separator ---"""
     chunks = []
     try:
         raw = path.read_text(encoding="utf-8")
@@ -150,19 +148,13 @@ def _save_graph(g):
 
 
 def _get_client():
-    """Create OpenAI-compatible client based on env config."""
     if not MODEL:
         raise ValueError("ATRRIC_MODEL tidak ditetapkan. Sila set dalam .env")
     if not API_KEY:
-        raise ValueError("Tiada API key ditemui. Set ILMU_API_KEY atau OPENAI_API_KEY dalam .env")
-    
-    kwargs = {
-        "api_key": API_KEY,
-        "model": MODEL,
-    }
+        raise ValueError("Tiada API key. Set ILMU_API_KEY atau OPENAI_API_KEY dalam .env")
+    kwargs = {"api_key": API_KEY}
     if API_BASE:
         kwargs["base_url"] = API_BASE
-    
     return OpenAI(**kwargs)
 
 
@@ -201,6 +193,7 @@ def ingest(limit=0, graph=True):
             )
             try:
                 resp = client.chat.completions.create(
+                    model=MODEL,
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=MAX_TOKENS_INGEST,
                     temperature=TEMPERATURE,
@@ -299,6 +292,7 @@ def answer_question(q: str, top_k: int = None) -> dict:
 ARAHAN: Tulis analisa 2 perenggan biasa. JANGAN guna nombor/bullet. Padat, ringkas, tamat noktah."""
 
     resp = rag._client.chat.completions.create(
+        model=MODEL,
         messages=[{"role": "user", "content": prompt}],
         max_tokens=MAX_TOKENS_ANSWER,
         temperature=TEMPERATURE,
