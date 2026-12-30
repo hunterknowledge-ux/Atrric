@@ -1,16 +1,15 @@
-import json
+import os
 from pathlib import Path
 
-_SETTINGS_PATH = Path(__file__).parent.parent / "analytics" / "settings.json"
-
 def get_model(task: str = "default") -> str:
-    """Return model name based on task from analytics/settings.json."""
-    if not _SETTINGS_PATH.exists():
-        return "ilmu-mini-v3.3" # Fallback
-    
-    try:
-        data = json.loads(_SETTINGS_PATH.read_text(encoding="utf-8"))
-        routing = data.get("routing", {})
-        return routing.get(task, routing.get("default", "ilmu-mini-v3.3"))
-    except Exception:
-        return "ilmu-mini-v3.3"
+    """Resolusi model: ATRRIC_MODEL_<TASK> > ATRRIC_MODEL. Zero vendor assumption."""
+    specific = os.environ.get(f"ATRRIC_MODEL_{task.upper()}")
+    if specific:
+        return specific
+    base = os.environ.get("ATRRIC_MODEL")
+    if base:
+        return base
+    raise RuntimeError(
+        "Tiada model. Set ATRRIC_MODEL dalam .env "
+        "(atau ATRRIC_MODEL_EXTRACT / ATRRIC_MODEL_REPORT untuk cost routing)."
+    )

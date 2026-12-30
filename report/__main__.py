@@ -50,6 +50,8 @@ def _fmt_cost(rm: float) -> str:
 
 
 def main() -> int:
+    from core.env_loader import load_env
+    load_env()
     parser = argparse.ArgumentParser(
         prog="python -m report",
         description="ATRRIC Report Layer — generate trend report dari analytics.",

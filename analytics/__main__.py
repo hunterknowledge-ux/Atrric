@@ -57,6 +57,8 @@ def _reprocess(items):
     return s
 
 def main():
+    from core.env_loader import load_env
+    load_env()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     items = load_all()
     print(f"[analytics] {len(items)} items loaded")

@@ -10,10 +10,12 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from core.env_loader import load_env
+load_env()
 from core.rag import answer_question
 
 PORT = 8000
-REPORTS_DIR = "reports"
+REPORTS_DIR = os.path.join(_ROOT, "report", "out")
 
 if not os.path.exists(REPORTS_DIR):
     os.makedirs(REPORTS_DIR)
