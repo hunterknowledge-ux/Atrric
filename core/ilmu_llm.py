@@ -25,10 +25,13 @@ class IlmuLLM:
 
     def __init__(self, model=None, api_key=None, base_url=None):
         self.model = model or self.DEFAULT_MODEL
-        self.api_key = api_key or os.environ.get("ILMU_API_KEY")
+        self.api_key = (api_key or os.environ.get("ATRRIC_API_KEY")
+                        or os.environ.get("ILMU_API_KEY")
+                        or os.environ.get("OPENAI_API_KEY")
+                        or os.environ.get("GROQ_API_KEY"))
         if not self.api_key:
-            raise IlmuError("ILMU_API_KEY tak set. Set dalam .env atau env var.")
-        self.base_url = (base_url or self.DEFAULT_URL).rstrip("/")
+            raise IlmuError("API key tak set. Set ATRRIC_API_KEY dalam .env.")
+        self.base_url = (base_url or os.environ.get("ATRRIC_API_BASE") or self.DEFAULT_URL).rstrip("/")
         self.last_usage = {}
 
     def generate(

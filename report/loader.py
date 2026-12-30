@@ -19,12 +19,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-# --- Path resolution: guna config kalau ada, fallback relatif repo ---
-try:
-    from config import ANALYTICS_OUT  # type: ignore
-    ANALYTICS_DIR = Path(ANALYTICS_OUT)
-except Exception:
-    ANALYTICS_DIR = Path(__file__).resolve().parent.parent / "analytics_out"
+# --- Path resolution: repo-relative ---
+ANALYTICS_DIR = Path(__file__).resolve().parent.parent / "analytics_out"
 
 COMMENTS_FILE = ANALYTICS_DIR / "comments.jsonl"
 SUMMARY_FILE = ANALYTICS_DIR / "summary.json"
