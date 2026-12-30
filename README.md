@@ -121,7 +121,7 @@ Published openly so you can calibrate expectations:
 
 - Retrieval is local; **generation is an API call by default**. Use a local
   endpoint (e.g. Ollama) for fully offline operation.
-- No benchmarked evaluation yet; test coverage is minimal.
+- Offline test suite (9 tests): retrieval, graph recall, routing. No benchmarked evaluation yet.
 - Graph quality depends on the extraction model.
 
 ---
