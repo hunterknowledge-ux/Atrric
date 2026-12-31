@@ -86,6 +86,12 @@ def main():
                "ppr_p": round(float(m.group(4)), 3), "ppr_r": round(float(m.group(5)), 3)}
         check("T7 eval v2 == baseline", got == b, f"got={got} baseline={b}")
 
+    # T9 abstention: negatives mesti 0 chunks (phrase mode tutup semua pintu sisi)
+    negs = ["piala dunia", "quantum computing", "taylor swift", "banjir"]
+    o9 = rag._get_rag()
+    leak = [q for q in negs if len(o9.retrieve(q, limit=5)) != 0]
+    check("T9 abstention negatives 0 chunks", not leak, f"leak={leak or 'tiada'}")
+
     # T8 live (opt-in, kos LLM)
     if live:
         p = run(["-m", "atrric", "ask", "PTPTN"])
