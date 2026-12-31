@@ -83,15 +83,55 @@ def stats(rows, df, keep, pair, B, F, raw):
     for u, v, d in top:
         print(f"  w={d['weight']:.3f} shared={d['shared']}  {F.nodes[u]['file']} <-> {F.nodes[v]['file']}")
 
-def ppr(F, tsets, q):
+def ppr(F, tsets, q, alpha=0.85, tol=1e-6, max_iter=200):
+    """Personalized PageRank — power iteration PURE PYTHON (tiada numpy/scipy).
+    HippoRAG-style single-step expansion. Dangling mass -> personalization."""
     qt = set(tokens(q))
-    seeds = [n for n in F if tsets[F.nodes[n]["idx"]] & qt]
+    nodes = list(F.nodes)
+    idx = {n: i for i, n in enumerate(nodes)}
+    seeds = [n for n in nodes if tsets[F.nodes[n]["idx"]] & qt]
     if not seeds:
         print("tiada seed lexical untuk query ni"); return
-    pers = {n: (1.0 / len(seeds) if n in seeds else 0.0) for n in F}
-    pr = nx.pagerank(F, alpha=0.85, personalization=pers, weight="weight", max_iter=100)
-    for n, s in sorted(pr.items(), key=lambda x: -x[1])[:10]:
-        print(f"  {s:.4f}  {F.nodes[n]['file']}  (doc {F.nodes[n]['idx']})")
+    N = len(nodes)
+    p = [0.0] * N
+    for s in seeds:
+        p[idx[s]] = 1.0 / len(seeds)
+    out = [[] for _ in range(N)]
+    for u, v, d in F.edges(data=True):
+        w = d["weight"]
+        out[idx[u]].append((idx[v], w))
+        out[idx[v]].append((idx[u], w))
+    for i in range(N):
+        tot = sum(w for _, w in out[i])
+        if tot > 0:
+            out[i] = [(j, w / tot) for j, w in out[i]]
+    x = p[:]
+    diff = 1.0
+    for it in range(max_iter):
+        nxt = [(1 - alpha) * pv for pv in p]
+        dangling = 0.0
+        for i in range(N):
+            xi = x[i]
+            if xi == 0.0:
+                continue
+            if not out[i]:
+                dangling += xi
+                continue
+            for j, w in out[i]:
+                nxt[j] += alpha * xi * w
+        if dangling:
+            dm = alpha * dangling
+            for j in range(N):
+                nxt[j] += dm * p[j]
+        diff = sum(abs(a - b) for a, b in zip(nxt, x))
+        x = nxt
+        if diff < tol:
+            break
+    print(f"  seeds={len(seeds)}  iter={it+1}  L1={diff:.2e}")
+    for i in sorted(range(N), key=lambda i: -x[i])[:10]:
+        n = nodes[i]
+        print(f"  {x[i]:.4f}  {F.nodes[n]['file']}  (doc {F.nodes[n]['idx']})")
+
 
 if __name__ == "__main__":
     rows, tsets, df, keep, pair, B, F, raw = build()
