@@ -1,8 +1,5 @@
 {
-  "iPhone duo pre-order Malaysia Apple Store delivery": [
-    "raw_data/news/2026-10-16/iphone_duo_pre_orders_mostly_sold_out_in_malaysia_.txt"
-  ],
-  "sekolah institusi pendidikan Johor tutup": [
+  "sekolah institusi pendidikan Johor tutup 5 hari": [
     "raw_data/news/2026-10-17/sekolah_institusi_pendidikan_johor_tutup_5_hari_la.txt"
   ],
   "bisnes modal kecil untung besar air sirap madu lebah": [
@@ -13,6 +10,26 @@
   ],
   "PTPTN pinjaman pendidikan SPM diploma": [
     "raw_data/youtube/pendidikan.txt",
+    "raw_data/youtube/ekonomi.txt"
+  ],
+  "kordial air sirap bazar Ramadan": [
+    "raw_data/youtube/ekonomi.txt"
+  ],
+  "hutang graduan gaji permulaan kerja": [
+    "raw_data/youtube/ekonomi.txt",
+    "raw_data/youtube/pendidikan.txt"
+  ],
+  "pinjaman pendidikan kerajaan": [
+    "raw_data/youtube/pendidikan.txt",
+    "raw_data/youtube/ekonomi.txt"
+  ],
+  "SISPAA cikgu tak balas mesej": [
+    "raw_data/threads/pendidikan.txt"
+  ],
+  "kayuh yoi berliku2 perlahan2": [
+    "raw_data/threads/pendidikan.txt"
+  ],
+  "UEC diiktiraf kerajaan Malaysia": [
     "raw_data/youtube/ekonomi.txt"
   ]
 }
