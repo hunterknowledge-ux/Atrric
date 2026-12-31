@@ -76,14 +76,36 @@ def _parse_txt(path):
 
 
 def _load_records():
+    """Silver-first: baca silver_data/comments.jsonl (deduped+provenanced).
+    Fallback raw .json hanya jika silver kosong (backward compat)."""
     docs = []
-    for folder in [ROOT / "raw_data", ROOT / "threads", ROOT / "youtube"]:
-        if not folder.exists():
-            continue
-        for path in sorted(folder.rglob("*")):
-            if path.suffix.lower() == ".txt":
-                docs.extend(_parse_txt(path))
-            elif path.suffix.lower() == ".json":
+    silver = ROOT / "silver_data" / "comments.jsonl"
+    if silver.exists():
+        print(f"[ingest] silver layer: {silver}")
+        for line in silver.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            text = rec.get("text", "")
+            if text:
+                docs.append(Chunk(
+                    text=text,
+                    title=rec.get("title", ""),
+                    source=rec.get("source", "silver"),
+                ))
+        print(f"[ingest] {len(docs)} rekod dari silver")
+    if not docs:
+        print("[ingest] silver kosong -> fallback raw .json")
+        for folder in [ROOT / "raw_data", ROOT / "threads", ROOT / "youtube"]:
+            if not folder.exists():
+                continue
+            for path in sorted(folder.rglob("*")):
+                if path.suffix.lower() != ".json":
+                    continue
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except Exception:
@@ -93,8 +115,8 @@ def _load_records():
                         if isinstance(data.get(key), list):
                             data = data[key]
                             break
-                    else:
-                        data = [data]
+                else:
+                    data = [data]
                 if not isinstance(data, list):
                     continue
                 for rec in data:
