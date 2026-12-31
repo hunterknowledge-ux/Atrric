@@ -12,7 +12,11 @@ TITLE_LINE = re.compile(r'^\[Title\]\s*(.+)$')
 
 
 def parse_chat(text, source, fname):
-    """[Post N] + OP:/R:/R:R: chat format, multi-line continuation joined."""
+    """Indentation-aware. Prefix line (OP:/R:/R:R:) = komen baru (prefix stripped).
+    Indented line = continuation, join ke current. Non-indented non-prefix =
+    standalone komen baru (YouTube 1:1). drop_op: youtube OP:=tajuk video (skip);
+    threads OP:=original post (keep)."""
+    drop_op = (source == "youtube")
     out, post, cur = [], None, None
 
     def flush():
@@ -22,18 +26,29 @@ def parse_chat(text, source, fname):
             if body:
                 out.append({"text": body, "level": cur["level"],
                             "post": post, "source": source, "file": fname})
-            cur = None
+        cur = None
 
-    for line in text.splitlines():
-        if line.startswith("#") and cur is None:
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
             continue
-        if line.startswith("[Post"):
-            flush(); post = line.strip(); continue
-        m = CHAT_PREFIX.match(line)
+        if s == "---":
+            flush(); continue
+        if s.startswith("[Post"):
+            flush(); post = s; continue
+        indented = raw[:1] in (" ", "\t")
+        m = CHAT_PREFIX.match(s)
         if m:
-            flush(); cur = {"level": m.group(1), "lines": [m.group(2)]}
-        elif cur is not None:
-            cur["lines"].append(line)
+            lvl = m.group(1)
+            if lvl == "OP" and drop_op:
+                flush(); continue          # youtube: OP = tajuk, buang
+            flush()
+            cur = {"level": lvl, "lines": [m.group(2)]}
+        elif indented and cur is not None:
+            cur["lines"].append(s)         # continuation (threads bullet)
+        else:
+            flush()
+            cur = {"level": "", "lines": [s]}   # standalone (youtube 1:1)
     flush()
     return out
 
@@ -79,7 +94,10 @@ def load_all(root="raw_data"):
     recs = []
     for p in sorted(Path(root).rglob("*.txt")):
         text = p.read_text(encoding="utf-8", errors="replace")
-        recs += parse_news(text, str(p)) if "news" in p.parts else parse_chat(text, p.parts[1], str(p))
+        if "news" in p.parts:
+            recs += parse_news(text, str(p))
+        else:
+            recs += parse_chat(text, p.parts[1], str(p))
     return recs
 
 
