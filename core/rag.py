@@ -329,7 +329,7 @@ def _lex_load():
     _LEX = {"F": F, "rows": rows, "tsets": [_lex_tokens(r["text"]) for r in rows]}
     return _LEX
 
-def _lex_expand(q, exclude_texts, cap=3, alpha=0.85, tol=1e-6, max_iter=200):
+def _lex_expand(q, exclude_texts, cap=3, alpha=0.85, tol=1e-6, max_iter=100):
     """PPR pure-python (salinan verbatim thicken_graph/eval v2). Pulangkan doc
     NONSEED (tak sebut token query) yang bukan dalam BM25 chunks, ikut score."""
     L = _lex_load(); F = L.get("F")
