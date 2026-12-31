@@ -259,8 +259,11 @@ class RAG:
 
     def retrieve(self, question, limit=None):
         k = limit or RETRIEVAL_TOP_K
-        chunks = self._search(question, k)
+        rq = route_query(question)
+        chunks = self._search(rq, k)
         seen = {c.text for c in chunks}
+        if rq != question:  # phrase mode = abstention; skip entity substring expansion
+            return chunks[:k * 2]
         ql = question.lower()
         seeds = [n for n in self._graph.nodes if n.lower() in ql][:GRAPH_SEEDS]
         for seed in seeds:
@@ -332,6 +335,8 @@ def _lex_load():
 def _lex_expand(q, exclude_texts, cap=3, alpha=0.85, tol=1e-6, max_iter=100):
     """PPR pure-python (salinan verbatim thicken_graph/eval v2). Pulangkan doc
     NONSEED (tak sebut token query) yang bukan dalam BM25 chunks, ikut score."""
+    if route_query(q) != q:
+        return []  # phrase mode: abstention, tiada expansion
     L = _lex_load(); F = L.get("F")
     if F is None:
         return []
@@ -375,6 +380,52 @@ def _lex_expand(q, exclude_texts, cap=3, alpha=0.85, tol=1e-6, max_iter=100):
     return res
 
 
+_ROUTER = None
+
+def _lex_tokens_ordered(t):
+    seen, out = set(), []
+    for w in re.findall(r"[a-z0-9]{3,}", t.lower()):
+        if w not in _LEX_STOP and w not in seen:
+            seen.add(w); out.append(w)
+    return out
+
+def _router_stats():
+    """df + tsets dari silver (corpus-feature, RCT-MARS-style). Lazy, cached."""
+    global _ROUTER
+    if _ROUTER is not None:
+        return _ROUTER
+    L = _lex_load()
+    tsets = L.get("tsets", [])
+    df = {}
+    for ts in tsets:
+        for w in ts:
+            df[w] = df.get(w, 0) + 1
+    _ROUTER = {"df": df, "tsets": tsets}
+    return _ROUTER
+
+def route_query(q):
+    """Router v2 coverage-aware: PHRASE hanya bila OR pasti noise (active-harm).
+    OR kekal bila partial match berguna. Fallback OR bila stats tiada."""
+    toks = _lex_tokens_ordered(q)
+    if len(toks) <= 1:
+        return q
+    R = _router_stats()
+    if not R["tsets"]:
+        return q
+    df = R["df"]
+    zero = [t for t in toks if df.get(t, 0) == 0]
+    if not zero:
+        return q
+    rest = [t for t in toks if df.get(t, 0) > 0]
+    if len(rest) < 2:
+        return '"' + " ".join(toks) + '"'
+    restset = set(rest)
+    cov = sum(1 for ts in R["tsets"] if len(ts & restset) >= 2)
+    if cov == 0:
+        return '"' + " ".join(toks) + '"'
+    return q
+
+
 def answer_question(q: str, top_k: int = None) -> dict:
     if not q or not q.strip():
         raise ValueError("Query kosong")
@@ -387,7 +438,9 @@ def answer_question(q: str, top_k: int = None) -> dict:
     if exp_docs:
         context += "\nPEMBANGUNAN GRAPH (doc berkait, tanpa token query):\n"
         context += "".join(f"- [{d['source']}] {d['text']}\n" for d in exp_docs)
-    graph_text = rag.graph_context(q)
+    if not chunks and not exp_docs:
+        context = "(TIADA dokumen relevan dalam korpus untuk soalan ini. Jawab jujur bahawa data tiada; jangan reka fakta atau sumber.)\n"
+    graph_text = "" if route_query(q) != q else rag.graph_context(q)
     graph_block = f"\nHUBUNGAN ENTITI:\n{graph_text}\n" if graph_text else ""
 
     prompt = f"""DATA RAG:
