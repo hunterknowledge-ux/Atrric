@@ -301,6 +301,80 @@ def _get_rag():
     return _RAG
 
 
+_LEX = None
+_LEX_STOP = set("""yang di ke dari pada untuk dengan adalah ini itu dan atau tapi serta dalam
+kepada sebagai oleh kerana maka jika tidak bukan tiada ada saya kamu kita mereka dia
+aku kau anda kami akan telah sudah boleh perlu harus sangat lebih paling lagi pun
+the a an of to in for on with is are was were be been it its this that these those
+and or but as at by from not no yes have has had do does did will would can could
+i you he she we they me my your our their them his her""".split())
+
+def _lex_tokens(t):
+    return {w for w in re.findall(r"[a-z0-9]{3,}", t.lower()) if w not in _LEX_STOP}
+
+def _lex_load():
+    """Lazy-load graph lexical + silver sekali. Fallback None jika tiada/desync."""
+    global _LEX
+    if _LEX is not None:
+        return _LEX
+    root = Path(__file__).resolve().parent.parent
+    gf, sf = root / "graph_lexical.json", root / "silver_data/comments.jsonl"
+    if not gf.exists() or not sf.exists():
+        _LEX = {"F": None}; return _LEX
+    rows = [json.loads(l) for l in sf.read_text(encoding="utf-8").splitlines() if l.strip()]
+    F = nx.node_link_graph(json.loads(gf.read_text(encoding="utf-8")),
+                           directed=False, multigraph=False, edges="edges")
+    if F.number_of_nodes() != len(rows):
+        _LEX = {"F": None}; return _LEX
+    _LEX = {"F": F, "rows": rows, "tsets": [_lex_tokens(r["text"]) for r in rows]}
+    return _LEX
+
+def _lex_expand(q, exclude_texts, cap=3, alpha=0.85, tol=1e-6, max_iter=200):
+    """PPR pure-python (salinan verbatim thicken_graph/eval v2). Pulangkan doc
+    NONSEED (tak sebut token query) yang bukan dalam BM25 chunks, ikut score."""
+    L = _lex_load(); F = L.get("F")
+    if F is None:
+        return []
+    rows, tsets = L["rows"], L["tsets"]
+    qt = _lex_tokens(q)
+    if not qt:
+        return []
+    nodes = list(F.nodes); idx = {n: i for i, n in enumerate(nodes)}
+    seeds = [n for n in nodes if tsets[F.nodes[n]["idx"]] & qt]
+    if not seeds:
+        return []
+    N = len(nodes); p = [0.0] * N
+    for sd in seeds: p[idx[sd]] = 1.0 / len(seeds)
+    out = [[] for _ in range(N)]
+    for u, v, d in F.edges(data=True):
+        w = d["weight"]; out[idx[u]].append((idx[v], w)); out[idx[v]].append((idx[u], w))
+    for i in range(N):
+        t = sum(w for _, w in out[i])
+        if t > 0: out[i] = [(j, w / t) for j, w in out[i]]
+    x = p[:]
+    for _ in range(max_iter):
+        nxt = [(1 - alpha) * pv for pv in p]; dang = 0.0
+        for i in range(N):
+            xi = x[i]
+            if xi == 0.0: continue
+            if not out[i]: dang += xi; continue
+            for j, w in out[i]: nxt[j] += alpha * xi * w
+        if dang:
+            dm = alpha * dang
+            for j in range(N): nxt[j] += dm * p[j]
+        diff = sum(abs(a - b) for a, b in zip(nxt, x)); x = nxt
+        if diff < tol: break
+    seedset = set(seeds); res = []
+    for i in sorted(range(N), key=lambda i: -x[i]):
+        n = nodes[i]
+        if n in seedset: continue
+        r = rows[F.nodes[n]["idx"]]
+        if r["text"] in exclude_texts: continue
+        res.append({"text": r["text"], "file": r["file"], "source": r["source"], "score": x[i]})
+        if len(res) >= cap: break
+    return res
+
+
 def answer_question(q: str, top_k: int = None) -> dict:
     if not q or not q.strip():
         raise ValueError("Query kosong")
@@ -309,6 +383,10 @@ def answer_question(q: str, top_k: int = None) -> dict:
     chunks = rag.retrieve(q, limit=top_k)
     context = "".join(f"- [{c.source}] {c.text}\n" for c in chunks)
     sources = list(dict.fromkeys(c.title or c.source for c in chunks if c.title or c.source))
+    exp_docs = _lex_expand(q, {c.text for c in chunks}, cap=3)
+    if exp_docs:
+        context += "\nPEMBANGUNAN GRAPH (doc berkait, tanpa token query):\n"
+        context += "".join(f"- [{d['source']}] {d['text']}\n" for d in exp_docs)
     graph_text = rag.graph_context(q)
     graph_block = f"\nHUBUNGAN ENTITI:\n{graph_text}\n" if graph_text else ""
 
@@ -324,4 +402,5 @@ ARAHAN: Tulis analisa 2 perenggan biasa. JANGAN guna nombor/bullet. Padat, ringk
         max_tokens=MAX_TOKENS_ANSWER,
         temperature=TEMPERATURE,
     )
-    return {"answer": resp.choices[0].message.content, "sources": sources}
+    return {"answer": resp.choices[0].message.content, "sources": sources,
+            "expansion": [d["file"] for d in exp_docs]}
