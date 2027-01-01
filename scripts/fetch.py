@@ -11,7 +11,7 @@ def fetch_youtube(video_url: str, limit: int = 500, timeout: int = 300) -> list[
         "yt-dlp",
         "--skip-download",
         "--write-comments",
-        "--max-comments", str(limit),
+        # "--max-comments", str(limit),  # removed: yt-dlp 2026 tiada flag ni
         "-j",
         video_url
     ]
@@ -85,19 +85,18 @@ def fetch_reddit(subreddit: str, limit: int = 100) -> list[dict]:
 
 def main():
     """Test with actual Malaysian Gen Z discourse content."""
-    output_dir = Path("raw_data")
-    output_dir.mkdir(exist_ok=True)
+    output_dir = Path("raw_data") / "yt"
+    output_dir.mkdir(parents=True, exist_ok=True)
     
     # Test videos - actual Malaysian discourse
     test_videos = [
-        # PTPTN / Education
-        ("https://www.youtube.com/watch?v=PTPTN_VIDEO_ID", "PTPTN_discourse"),
-        # Add your actual video URLs here
+        # SPM Bocor 2026 (batch pertama — korban calon)
+        ("https://youtu.be/iFnIemfBAA0?si=nlNyrs4dT1kS0RW9", "spm_bocor_2026"),
     ]
     
     for video_url, label in test_videos:
         print(f"\nFetching: {label}")
-        comments = fetch_youtube(video_url, limit=100, timeout=300)
+        comments = fetch_youtube(video_url, limit=1000, timeout=600)
         
         if comments:
             output_file = output_dir / f"{label}_{datetime.now():%Y%m%d_%H%M%S}.json"
