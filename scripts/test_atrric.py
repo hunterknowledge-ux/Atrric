@@ -92,6 +92,11 @@ def main():
     leak = [q for q in negs if len(o9.retrieve(q, limit=5)) != 0]
     check("T9 abstention negatives 0 chunks", not leak, f"leak={leak or 'tiada'}")
 
+    # T10 index-silver sync: num_docs == silver rows (tutup lubang append/stale)
+    ix10 = rag._open_index(); s10 = ix10.searcher()
+    nd = getattr(s10, "num_docs", None)
+    check("T10 index doc count == silver rows", nd == len(rows), f"index={nd} silver={len(rows)}")
+
     # T8 live (opt-in, kos LLM)
     if live:
         p = run(["-m", "atrric", "ask", "PTPTN"])
