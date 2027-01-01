@@ -1,0 +1,5 @@
+# <url>	<label>
+# Batch 1 (sudah dalam korpus — untuk test idempotent):
+https://youtu.be/iFnIemfBAA0?si=nlNyrs4dT1kS0RW9	spm_bocor_2026
+# Tambah batch seterusnya di sini (URL<TAB>label):
+# https://www.youtube.com/watch?v=XXX	ptptn_kerja_graduan
