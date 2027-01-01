@@ -265,7 +265,7 @@ class RAG:
         if rq != question:  # phrase mode = abstention; skip entity substring expansion
             return chunks[:k * 2]
         ql = question.lower()
-        seeds = [n for n in self._graph.nodes if n.lower() in ql][:GRAPH_SEEDS]
+        seeds = [n for n in self._graph.nodes if _ent_hit(n, ql)][:GRAPH_SEEDS]
         for seed in seeds:
             nbrs = list(set(self._graph.successors(seed)) |
                         set(self._graph.predecessors(seed)))[:GRAPH_NEIGHBORS]
@@ -281,7 +281,7 @@ class RAG:
     def graph_context(self, question):
         lines = []
         ql = question.lower()
-        for seed in [n for n in self._graph.nodes if n.lower() in ql][:GRAPH_SEEDS]:
+        for seed in [n for n in self._graph.nodes if _ent_hit(n, ql)][:GRAPH_SEEDS]:
             # Successors
             for nbr in list(self._graph.successors(seed))[:GRAPH_SUCC_LIMIT]:
                 edge_data = self._graph.get_edge_data(seed, nbr)
@@ -296,6 +296,17 @@ class RAG:
 
 
 _RAG = None
+
+_ENT_RE = {}
+
+def _ent_hit(name, ql):
+    """Word-boundary match untuk entity seed — elak 'ikan' seed dari 'pendidikan'."""
+    pat = _ENT_RE.get(name)
+    if pat is None:
+        pat = re.compile(r"\b" + re.escape(name.lower()) + r"\b")
+        _ENT_RE[name] = pat
+    return pat.search(ql) is not None
+
 
 def _get_rag():
     global _RAG
