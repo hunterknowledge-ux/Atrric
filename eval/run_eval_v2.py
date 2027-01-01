@@ -77,11 +77,32 @@ def prf(top, exp):
     es = set(exp); hits = [f for f in top if f in es]
     return len(hits)/K, (len(hits)/len(es) if es else 0.0)
 
+def bm25_docs(q, smap, limit):
+    out = []
+    for c in rag._get_rag().retrieve(q, limit=limit):
+        out.append(smap.get(c.text, "??MISMATCH"))
+    return out
+
+def ppr_docs(pn, F, limit):
+    return [F.nodes[n]["file"] for n in pn[:limit]]
+
+def doc_metrics(top_docs, exp, K=10):
+    es = set(exp); top = top_docs[:K]
+    rel = [1 if f in es else 0 for f in top]
+    prec = sum(rel)/K
+    dom = (sum(rel)/len(top)) if top else 0.0
+    hits = 0; ap = 0.0
+    for j, r in enumerate(rel, 1):
+        if r:
+            hits += 1; ap += hits/j
+    ap = ap/sum(rel) if sum(rel) else 0.0
+    return prec, dom, ap
+
 def main():
     rows, F, tsets, smap = load()
     gt = json.loads((ROOT/"eval/ground_truth.json").read_text(encoding="utf-8"))
     present = set(smap.values())
-    acc = {"bm25": [], "ppr": []}; tb = tp = 0.0
+    acc = {"bm25": [], "ppr": [], "bdoc": [], "pdoc": []}; tb = tp = 0.0
     for q, exp in gt.items():
         missing = [f for f in exp if f not in present]
         if missing:
@@ -92,6 +113,11 @@ def main():
         pf = ranked_files_from_nodes(F, pn)[:K]
         nonseed = sum(1 for n in pn[:10] if n not in seeds)
         pb, rb = prf(bf, exp); pp, rp = prf(pf, exp)
+        bd = bm25_docs(q, smap, 10)
+        pd = ppr_docs(pn, F, 10)
+        bdp, bdd, bda = doc_metrics(bd, exp)
+        pdp, pdd, pda = doc_metrics(pd, exp)
+        acc["bdoc"].append((bdp, bda)); acc["pdoc"].append((pdp, pda))
         acc["bm25"].append((pb, rb)); acc["ppr"].append((pp, rp))
         tb += t1-t0; tp += t2-t1
         print(f"\nQ: {q}")
@@ -99,11 +125,16 @@ def main():
         print(f"  PPR   P@{K}={pp:.2f} R@{K}={rp:.2f}  ({(t2-t1)*1000:.0f} ms, iter={it}, seeds={len(seeds)}, nonseed@10={nonseed})")
         print(f"  top5 BM25: {bf}")
         print(f"  top5 PPR : {pf}")
+        print(f"  doc BM25 P@10={bdp:.2f} dom={bdd:.2f} MAP={bda:.2f}")
+        print(f"  doc PPR  P@10={pdp:.2f} dom={pdd:.2f} MAP={pda:.2f}")
     n = len(acc["bm25"])
     if n == 0: sys.exit("tiada soalan layak")
     mb = sum(p for p, _ in acc["bm25"])/n; mr = sum(r for _, r in acc["bm25"])/n
     mp = sum(p for p, _ in acc["ppr"])/n;  mrp = sum(r for _, r in acc["ppr"])/n
     print(f"\n=== MACRO ({n} soalan layak)  BM25 P@{K}={mb:.3f} R@{K}={mr:.3f} | PPR P@{K}={mp:.3f} R@{K}={mrp:.3f} ===")
+    mbdp = sum(v[0] for v in acc["bdoc"])/n; mbda = sum(v[1] for v in acc["bdoc"])/n
+    mpdp = sum(v[0] for v in acc["pdoc"])/n; mpda = sum(v[1] for v in acc["pdoc"])/n
+    print(f"=== DOC-LEVEL ({n}) BM25 P@10={mbdp:.3f} MAP={mbda:.3f} | PPR P@10={mpdp:.3f} MAP={mpda:.3f} ===")
     print(f"=== speed total: BM25 {tb*1000:.0f} ms | PPR {tp*1000:.0f} ms (graph load sekali, tidak dikira) ===")
 
 if __name__ == "__main__":
