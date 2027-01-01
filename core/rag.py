@@ -36,7 +36,6 @@ MODEL              = os.getenv("ATRRIC_MODEL")
 ROOT = Path(__file__).resolve().parent.parent
 INDEX_DIR = ROOT / "tantivy_index"
 GRAPH_FILE = ROOT / "graph.json"
-CORPUS_FILE = ROOT / "corpus.json"
 
 
 @dataclass
@@ -193,9 +192,6 @@ def ingest(limit=0, graph=True):
         writer.add_document(tantivy.Document(text=c.text, title=c.title, source=c.source))
     writer.commit()
     index.reload()
-    CORPUS_FILE.write_text(
-        json.dumps([c.__dict__ for c in docs], ensure_ascii=False), encoding="utf-8"
-    )
     print(f"[ingest] {len(docs)} komen masuk index Tantivy.")
 
     g = _load_graph()
